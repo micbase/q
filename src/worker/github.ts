@@ -316,18 +316,18 @@ export async function maybeCreatePullRequest(
 // ─── PR merge detection ──────────────────────────────────────────────────────
 
 /**
- * Returns true if a PR for the ticket's branch (q/{ticketId}) has been merged
- * into the repo's default branch.  Returns false if no merged PR is found, or
- * if GitHub App credentials are not configured.
+ * If the latest closed PR for the ticket's branch (q/{ticketId}) was merged,
+ * returns that PR's head commit SHA.  Returns null if no merged PR is found,
+ * or if GitHub App credentials are not configured.
  */
-export async function checkPRMerged(repo: string, ticketId: string): Promise<boolean> {
-  if (!config.githubAppId || !config.githubPrivateKey) return false
+export async function checkPRMerged(repo: string, ticketId: string): Promise<{ headSha: string } | null> {
+  if (!config.githubAppId || !config.githubPrivateKey) return null
 
   let token: string
   try {
     token = await getInstallationToken(repo, { pull_requests: 'read' })
   } catch {
-    return false // GitHub App not configured or installation not found
+    return null // GitHub App not configured or installation not found
   }
 
   const branch = `q/${ticketId}`
@@ -346,8 +346,54 @@ export async function checkPRMerged(repo: string, ticketId: string): Promise<boo
     throw new Error(`GitHub API error ${res.status} for ${repo}: ${body}`)
   }
 
-  const pulls = await res.json() as Array<{ merged_at: string | null }>
-  return pulls.length > 0 && pulls[0].merged_at !== null
+  const pulls = await res.json() as Array<{ merged_at: string | null; head: { sha: string } }>
+  if (pulls.length === 0 || pulls[0].merged_at === null) return null
+  return { headSha: pulls[0].head.sha }
+}
+
+/**
+ * Delete the ticket's remote branch (q/{ticketId}) after its PR was merged.
+ *
+ * Only deletes if the branch tip still equals `mergedSha` (the merged PR's
+ * head), so commits pushed after the merge are never lost.  No-op if the
+ * branch is already gone (e.g. GitHub's "automatically delete head branches")
+ * or GitHub App credentials are not configured.
+ */
+export async function deleteMergedBranch(repo: string, ticketId: string, mergedSha: string): Promise<void> {
+  if (!config.githubAppId || !config.githubPrivateKey) return
+
+  const token = await getInstallationToken(repo, { contents: 'write' })
+  const branch = `q/${ticketId}`
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  }
+
+  // Singular /git/ref/ is an exact match (/git/refs/ prefix-matches)
+  const getRes = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${branch}`, { headers })
+  if (getRes.status === 404) {
+    console.log(`[github] Branch ${branch} already deleted`)
+    return
+  }
+  if (!getRes.ok) {
+    const body = await getRes.text()
+    throw new Error(`Failed to look up branch ${branch}: ${getRes.status} ${body}`)
+  }
+  const ref = await getRes.json() as { object: { sha: string } }
+  if (ref.object.sha !== mergedSha) {
+    console.log(`[github] Branch ${branch} has commits after the merged PR (${ref.object.sha} != ${mergedSha}) — not deleting`)
+    return
+  }
+
+  const delRes = await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${branch}`, { method: 'DELETE', headers })
+  // 422 = ref no longer exists (deleted concurrently)
+  if (delRes.ok || delRes.status === 422 || delRes.status === 404) {
+    console.log(`[github] Deleted merged branch ${branch}`)
+    return
+  }
+  const body = await delRes.text()
+  throw new Error(`Failed to delete branch ${branch}: ${delRes.status} ${body}`)
 }
 
 /**

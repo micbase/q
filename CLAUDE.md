@@ -219,7 +219,7 @@ Set `PROXY_DOMAIN` to enable reverse-proxying into dev servers running inside ti
 
 - **Parallel execution** — up to `MAX_CONCURRENT_TICKETS` (default 2) run simultaneously, each in its own container
 - **SSE over WebSocket** — simpler, auto-reconnects on mobile, no upgrade handshake
-- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done
+- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done; when the merge watcher auto-archives a ticket (PR merged) it deletes the remote branch, but only if its tip still equals the merged PR head
 - **PostgreSQL external** — no compose file; `DB_HOST` etc. point at wherever PostgreSQL runs
 - **q invokes claude CLI via docker exec** — no SDK dependency in q; CLI runs inside project containers
 - **Containers are stateless** — full conversation history flattened and piped each run; no ~/.claude/ persistence needed
