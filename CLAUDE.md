@@ -40,6 +40,7 @@ src/
     claude-client.ts     # docker exec CLI invocation (NDJSON streaming)
     session.ts           # buildInitialMessages(), isQuestion(), runDrySession()
     notify.ts            # ntfy notifications
+    branch-archive.ts    # save/delete branch on manual archive, restore on unarchive
     claude-auth.ts       # UI-driven `claude auth login` in a helper container
   proxy/
     proxy.ts             # Dev container HTTP/WebSocket reverse proxy
@@ -219,7 +220,7 @@ Set `PROXY_DOMAIN` to enable reverse-proxying into dev servers running inside ti
 
 - **Parallel execution** — up to `MAX_CONCURRENT_TICKETS` (default 2) run simultaneously, each in its own container
 - **SSE over WebSocket** — simpler, auto-reconnects on mobile, no upgrade handshake
-- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done
+- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done. When the merge watcher auto-archives a ticket (PR merged) it deletes the remote branch, but only if its tip still equals the merged PR head. Manual archive (`POST /api/tickets/:id/archive`) closes the PR and deletes the branch after saving its tip to the hidden ref `refs/q-archive/{ticket_id}`; unarchive recreates the branch from that ref, drops the ref and reopens the closed PR (`src/worker/branch-archive.ts`)
 - **PostgreSQL external** — no compose file; `DB_HOST` etc. point at wherever PostgreSQL runs
 - **q invokes claude CLI via docker exec** — no SDK dependency in q; CLI runs inside project containers
 - **Containers are stateless** — full conversation history flattened and piped each run; no ~/.claude/ persistence needed

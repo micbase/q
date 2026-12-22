@@ -316,18 +316,18 @@ export async function maybeCreatePullRequest(
 // ─── PR merge detection ──────────────────────────────────────────────────────
 
 /**
- * Returns true if a PR for the ticket's branch (q/{ticketId}) has been merged
- * into the repo's default branch.  Returns false if no merged PR is found, or
- * if GitHub App credentials are not configured.
+ * If the latest closed PR for the ticket's branch (q/{ticketId}) was merged,
+ * returns that PR's head commit SHA.  Returns null if no merged PR is found,
+ * or if GitHub App credentials are not configured.
  */
-export async function checkPRMerged(repo: string, ticketId: string): Promise<boolean> {
-  if (!config.githubAppId || !config.githubPrivateKey) return false
+export async function checkPRMerged(repo: string, ticketId: string): Promise<{ headSha: string } | null> {
+  if (!config.githubAppId || !config.githubPrivateKey) return null
 
   let token: string
   try {
     token = await getInstallationToken(repo, { pull_requests: 'read' })
   } catch {
-    return false // GitHub App not configured or installation not found
+    return null // GitHub App not configured or installation not found
   }
 
   const branch = `q/${ticketId}`
@@ -346,8 +346,54 @@ export async function checkPRMerged(repo: string, ticketId: string): Promise<boo
     throw new Error(`GitHub API error ${res.status} for ${repo}: ${body}`)
   }
 
-  const pulls = await res.json() as Array<{ merged_at: string | null }>
-  return pulls.length > 0 && pulls[0].merged_at !== null
+  const pulls = await res.json() as Array<{ merged_at: string | null; head: { sha: string } }>
+  if (pulls.length === 0 || pulls[0].merged_at === null) return null
+  return { headSha: pulls[0].head.sha }
+}
+
+/**
+ * Delete the ticket's remote branch (q/{ticketId}) after its PR was merged.
+ *
+ * Only deletes if the branch tip still equals `mergedSha` (the merged PR's
+ * head), so commits pushed after the merge are never lost.  No-op if the
+ * branch is already gone (e.g. GitHub's "automatically delete head branches")
+ * or GitHub App credentials are not configured.
+ */
+export async function deleteMergedBranch(repo: string, ticketId: string, mergedSha: string): Promise<void> {
+  if (!config.githubAppId || !config.githubPrivateKey) return
+
+  const token = await getInstallationToken(repo, { contents: 'write' })
+  const branch = `q/${ticketId}`
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  }
+
+  // Singular /git/ref/ is an exact match (/git/refs/ prefix-matches)
+  const getRes = await fetch(`https://api.github.com/repos/${repo}/git/ref/heads/${branch}`, { headers })
+  if (getRes.status === 404) {
+    console.log(`[github] Branch ${branch} already deleted`)
+    return
+  }
+  if (!getRes.ok) {
+    const body = await getRes.text()
+    throw new Error(`Failed to look up branch ${branch}: ${getRes.status} ${body}`)
+  }
+  const ref = await getRes.json() as { object: { sha: string } }
+  if (ref.object.sha !== mergedSha) {
+    console.log(`[github] Branch ${branch} has commits after the merged PR (${ref.object.sha} != ${mergedSha}) — not deleting`)
+    return
+  }
+
+  const delRes = await fetch(`https://api.github.com/repos/${repo}/git/refs/heads/${branch}`, { method: 'DELETE', headers })
+  // 422 = ref no longer exists (deleted concurrently)
+  if (delRes.ok || delRes.status === 422 || delRes.status === 404) {
+    console.log(`[github] Deleted merged branch ${branch}`)
+    return
+  }
+  const body = await delRes.text()
+  throw new Error(`Failed to delete branch ${branch}: ${delRes.status} ${body}`)
 }
 
 /**
@@ -410,4 +456,127 @@ export async function removeWorktree(containerId: string, ticketId: string, logT
   await execInContainer(containerId, ['git', '-C', '/workspace', 'worktree', 'prune'], logTag)
   console.log(`[git ${logTag}] Removed worktree ${wt}`)
   log?.(`removed worktree ${wt}`)
+}
+
+// ─── Branch archive / restore (manual archive) ──────────────────────────────
+//
+// Manually archiving a ticket deletes its branch, but first saves the tip in a
+// hidden ref `refs/q-archive/{ticketId}` (not shown in GitHub's branch/tag
+// lists, but it keeps the commits reachable).  Unarchiving recreates the
+// branch from that ref.
+
+function archiveRefName(ticketId: string): string {
+  return `q-archive/${ticketId}`
+}
+
+/** GitHub API helper scoped to one repo + token. Returns the raw Response. */
+function repoApi(repo: string, token: string) {
+  return (path: string, init?: { method?: string; body?: unknown }) => fetch(`https://api.github.com/repos/${repo}${path}`, {
+    method: init?.method ?? 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json',
+    },
+    body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+  })
+}
+
+/** Returns the SHA a ref (e.g. `heads/q/abc`) points to, or null if it doesn't exist. */
+async function getRefSha(api: ReturnType<typeof repoApi>, ref: string): Promise<string | null> {
+  // Singular /git/ref/ is an exact match (/git/refs/ prefix-matches)
+  const res = await api(`/git/ref/${ref}`)
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`Failed to look up ref ${ref}: ${res.status} ${await res.text()}`)
+  const body = await res.json() as { object: { sha: string } }
+  return body.object.sha
+}
+
+/** Create `refs/{ref}` at `sha`, overwriting it if it already exists. */
+async function setRef(api: ReturnType<typeof repoApi>, ref: string, sha: string): Promise<void> {
+  const create = await api('/git/refs', { method: 'POST', body: { ref: `refs/${ref}`, sha } })
+  if (create.ok) return
+  if (create.status !== 422) throw new Error(`Failed to create ref ${ref}: ${create.status} ${await create.text()}`)
+  // 422 = already exists → force-update it
+  const update = await api(`/git/refs/${ref}`, { method: 'PATCH', body: { sha, force: true } })
+  if (!update.ok) throw new Error(`Failed to update ref ${ref}: ${update.status} ${await update.text()}`)
+}
+
+async function deleteRef(api: ReturnType<typeof repoApi>, ref: string): Promise<void> {
+  const res = await api(`/git/refs/${ref}`, { method: 'DELETE' })
+  // 422/404 = ref no longer exists
+  if (!res.ok && res.status !== 422 && res.status !== 404) {
+    throw new Error(`Failed to delete ref ${ref}: ${res.status} ${await res.text()}`)
+  }
+}
+
+/**
+ * Save the ticket's branch tip to `refs/q-archive/{ticketId}`, then delete the
+ * branch.  The branch is only deleted after the archive ref is confirmed to
+ * point at the same commit.  No-op if the branch doesn't exist or GitHub App
+ * credentials are not configured.
+ */
+export async function archiveBranch(repo: string, ticketId: string): Promise<void> {
+  if (!config.githubAppId || !config.githubPrivateKey) return
+  const api = repoApi(repo, await getInstallationToken(repo, { contents: 'write' }))
+  const branchRef = `heads/q/${ticketId}`
+  const archiveRef = archiveRefName(ticketId)
+
+  const sha = await getRefSha(api, branchRef)
+  if (!sha) {
+    console.log(`[github] Branch q/${ticketId} not found — nothing to archive`)
+    return
+  }
+  await setRef(api, archiveRef, sha)
+  const saved = await getRefSha(api, archiveRef)
+  if (saved !== sha) throw new Error(`Archive ref ${archiveRef} is ${saved}, expected ${sha} — keeping branch`)
+
+  await deleteRef(api, branchRef)
+  console.log(`[github] Archived branch q/${ticketId} (${sha}) to refs/${archiveRef}`)
+}
+
+/**
+ * Recreate the ticket's branch from `refs/q-archive/{ticketId}` and drop the
+ * archive ref.  If the branch already exists it is left untouched (and so is
+ * the archive ref).  No-op if there is no archive ref.
+ */
+export async function restoreBranch(repo: string, ticketId: string): Promise<void> {
+  if (!config.githubAppId || !config.githubPrivateKey) return
+  const api = repoApi(repo, await getInstallationToken(repo, { contents: 'write' }))
+  const branchRef = `heads/q/${ticketId}`
+  const archiveRef = archiveRefName(ticketId)
+
+  const sha = await getRefSha(api, archiveRef)
+  if (!sha) return
+
+  const existing = await getRefSha(api, branchRef)
+  if (existing) {
+    console.log(`[github] Branch q/${ticketId} already exists (${existing}) — not restoring from refs/${archiveRef} (${sha})`)
+    return
+  }
+  const create = await api('/git/refs', { method: 'POST', body: { ref: `refs/${branchRef}`, sha } })
+  if (!create.ok) throw new Error(`Failed to restore branch q/${ticketId}: ${create.status} ${await create.text()}`)
+  await deleteRef(api, archiveRef)
+  console.log(`[github] Restored branch q/${ticketId} (${sha}) from refs/${archiveRef}`)
+}
+
+/**
+ * Reopen the most recent closed, unmerged PR for the ticket's branch (used
+ * after unarchive restores the branch).  No-op if there is none.
+ */
+export async function reopenPullRequest(repo: string, ticketId: string): Promise<void> {
+  if (!config.githubAppId || !config.githubPrivateKey) return
+  const api = repoApi(repo, await getInstallationToken(repo, { pull_requests: 'write' }))
+  const [owner] = repo.split('/')
+
+  const listRes = await api(`/pulls?state=closed&head=${owner}:q/${ticketId}&per_page=1`)
+  if (!listRes.ok) throw new Error(`Failed to list PRs for q/${ticketId}: ${listRes.status} ${await listRes.text()}`)
+  const pulls = await listRes.json() as Array<{ number: number; merged_at: string | null }>
+  if (pulls.length === 0 || pulls[0].merged_at !== null) return
+
+  const prNumber = pulls[0].number
+  const res = await api(`/pulls/${prNumber}`, { method: 'PATCH', body: { state: 'open' } })
+  if (!res.ok) throw new Error(`Failed to reopen PR #${prNumber}: ${res.status} ${await res.text()}`)
+  console.log(`[github] Reopened PR #${prNumber} for q/${ticketId}`)
 }

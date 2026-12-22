@@ -1,6 +1,7 @@
 /**
  * Merge detection — checks whether a ticket's branch PR has been merged and
- * archives the ticket if so.
+ * archives the ticket if so, then deletes the merged branch on GitHub (unless
+ * it was already deleted or has new commits since the merge).
  *
  * Called at two points:
  *   1. On q startup — scans all done tickets with a github_repo
@@ -8,7 +9,7 @@
  */
 
 import * as db from '../db/queries'
-import { checkPRMerged } from './github'
+import { checkPRMerged, deleteMergedBranch } from './github'
 import { emitTicketStatusChange } from '../broker/emit'
 
 /** Check one ticket and archive it if its PR has been merged. */
@@ -20,6 +21,10 @@ export async function checkAndArchiveIfMerged(ticketId: string, githubRepo: stri
       console.log(`[merge-watcher] Ticket ${ticketId} PR merged — archiving`)
       await db.archiveTicket(ticketId)
       await emitTicketStatusChange(ticketId, 'archived')
+      // Clean up the merged branch.  Failure must not affect the archive.
+      await deleteMergedBranch(githubRepo, ticketId, merged.headSha).catch(err =>
+        console.warn(`[merge-watcher] Failed to delete branch for ticket ${ticketId}:`, err)
+      )
     } else {
       console.log(`[merge-watcher] Ticket ${ticketId} PR not yet merged`)
     }
