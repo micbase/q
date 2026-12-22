@@ -4,7 +4,7 @@ import * as db from '../db/queries'
 import { withTransaction } from '../db/connection'
 import { emitMessage, emitTicketStatusChange } from '../broker/emit'
 import { getLogs } from '../logs/log-buffer'
-import { closePullRequest } from '../worker/github'
+import { onTicketArchived, onTicketUnarchived } from '../worker/branch-archive'
 import { normalizeEffort, normalizeModel } from './model'
 
 interface CreateTicketBody {
@@ -118,7 +118,8 @@ export async function ticketRoutes(app: FastifyInstance) {
     return reply.send({ lines: getLogs(req.params.id) })
   })
 
-  // POST /api/tickets/:id/archive — mark ticket as archived (PR merged)
+  // POST /api/tickets/:id/archive — mark ticket as archived.  Closes the open PR
+  // and deletes the branch, saving its tip so unarchive can restore it.
   app.post<{ Params: TicketParams }>('/tickets/:id/archive', async (req, reply) => {
     let archived: Ticket | null = null
     await withTransaction(async (tx) => {
@@ -130,30 +131,31 @@ export async function ticketRoutes(app: FastifyInstance) {
       reply.status(204).send()
     })
 
-    // Close open PR if the ticket has one
     const t = archived as Ticket | null
-    if (t?.pr_url) {
-      const project = await db.getProject(t.project_id)
-      if (project?.github_repo) {
-        closePullRequest(project.github_repo, t.id).catch(err =>
-          console.warn(`[tickets] Failed to close PR for ${t.id}:`, err)
-        )
-      }
-    }
+    if (t) void onTicketArchived(t)
   })
 
-  // POST /api/tickets/:id/unarchive — restore an archived ticket to 'done'
+  // POST /api/tickets/:id/unarchive — restore an archived ticket to 'done' and
+  // recreate its branch if manual archiving deleted it
   app.post<{ Params: TicketParams }>('/tickets/:id/unarchive', async (req, reply) => {
+    let unarchived: Ticket | null = null
     await withTransaction(async (tx) => {
       const ticket = await db.getTicket(req.params.id, tx)
       if (!ticket) { reply.status(404).send({ error: 'Not found' }); return }
       if (ticket.status !== 'archived') {
         reply.status(409).send({ error: 'Ticket is not archived' }); return
       }
+      unarchived = ticket
       await db.unarchiveTicket(req.params.id, tx)
       await emitTicketStatusChange(req.params.id, 'done', undefined, tx)
-      reply.status(204).send()
     })
+
+    const t = unarchived as Ticket | null
+    if (!t) return
+    // Wait for the branch to be back before replying, so a follow-up reply
+    // that re-queues the ticket builds its worktree from the restored branch
+    await onTicketUnarchived(t)
+    return reply.status(204).send()
   })
 
   // DELETE /api/tickets/:id — soft delete (sets status to cancelled)
