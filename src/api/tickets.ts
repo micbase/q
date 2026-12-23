@@ -4,7 +4,8 @@ import * as db from '../db/queries'
 import { withTransaction } from '../db/connection'
 import { emitMessage, emitTicketStatusChange } from '../broker/emit'
 import { getLogs } from '../logs/log-buffer'
-import { onTicketArchived, onTicketUnarchived } from '../worker/branch-archive'
+import { mergeAndArchive, onTicketArchived, onTicketUnarchived } from '../worker/branch-archive'
+import { MergeError } from '../worker/github'
 import { normalizeEffort, normalizeModel } from './model'
 
 interface CreateTicketBody {
@@ -133,6 +134,18 @@ export async function ticketRoutes(app: FastifyInstance) {
 
     const t = archived as Ticket | null
     if (t) void onTicketArchived(t)
+  })
+
+  // POST /api/tickets/:id/merge — merge the ticket's PR on GitHub, then archive the ticket
+  app.post<{ Params: TicketParams }>('/tickets/:id/merge', async (req, reply) => {
+    try {
+      await mergeAndArchive(req.params.id)
+    } catch (err) {
+      if (err instanceof MergeError) return reply.status(err.statusCode).send({ error: err.message })
+      console.error(`[tickets] Failed to merge PR for ${req.params.id}:`, err)
+      return reply.status(502).send({ error: 'Failed to merge PR — see q logs' })
+    }
+    return reply.status(204).send()
   })
 
   // POST /api/tickets/:id/unarchive — restore an archived ticket to 'done' and

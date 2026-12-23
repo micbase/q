@@ -104,7 +104,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { api } from '../api'
+import { api, errorMessage } from '../api'
 import type { ClaudeAuthStatus } from '../../../shared/types'
 
 const status = ref<ClaudeAuthStatus | null>(null)
@@ -117,17 +117,6 @@ const starting = ref(false)
 const submitting = ref(false)
 const loginError = ref('')
 const loginSuccess = ref(false)
-
-/** request() throws "<status>: <body>"; pull out the JSON `error` field when present */
-function errorMessage(err: unknown): string {
-  const msg = (err as Error).message ?? String(err)
-  const body = msg.replace(/^\d+:\s*/, '')
-  try {
-    return JSON.parse(body).error ?? msg
-  } catch {
-    return msg
-  }
-}
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleString()
