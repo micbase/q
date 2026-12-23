@@ -481,6 +481,7 @@
             >Cancel</button>
             <button
               @click="confirmMerge"
+              title="Cmd/Ctrl+Enter"
               class="px-4 py-2 rounded-lg text-sm font-medium text-white bg-green-600 hover:bg-green-700"
             >Merge</button>
           </div>
@@ -897,6 +898,20 @@ async function confirmMerge() {
   // Only leave the page if the user is still on this ticket
   if (merged && router.currentRoute.value.params.id === id) await router.push('/')
 }
+
+// Cmd/Ctrl+Enter confirms the merge while its modal is open. Captured on window so it works
+// wherever the focus is, and so the key doesn't also reach the reply box or a focused button
+function onMergeConfirmKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (!e.repeat) confirmMerge()
+}
+watchEffect((onCleanup) => {
+  if (!mergeConfirmOpen.value) return
+  window.addEventListener('keydown', onMergeConfirmKeydown, true)
+  onCleanup(() => window.removeEventListener('keydown', onMergeConfirmKeydown, true))
+})
 
 async function archiveTicket() {
   if (archiving.value) return
