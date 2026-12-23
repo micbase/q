@@ -252,5 +252,11 @@ onUnmounted(() => {
   observer.disconnect()
   clearImages()
 })
-defineExpose({ clearImages })
+
+// For focusing without a tap: skipped on touch screens, where the on-screen keyboard would cover the conversation
+function autoFocus() {
+  if (!window.matchMedia('(pointer: coarse)').matches) textareaEl.value?.focus()
+}
+
+defineExpose({ clearImages, autoFocus })
 </script>
