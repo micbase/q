@@ -195,6 +195,7 @@
                   :alt="a.name ?? 'attached image'"
                   class="max-h-48 max-w-full rounded-xl border border-gray-200 object-contain bg-gray-50"
                   loading="lazy"
+                  @load="scrollToBottom"
                 />
               </a>
             </div>
@@ -589,6 +590,7 @@ const replyError = ref('')
 const scrollEl = ref<HTMLElement | null>(null)
 const expanded = ref<Set<number>>(new Set())
 const autoScroll = ref(true)
+let lastScrollTop = 0
 const mobileSheetOpen = ref(false)
 const desktopMenuOpen = ref(false)
 const desktopMenuRef = ref<HTMLElement | null>(null)
@@ -773,7 +775,11 @@ function onScroll() {
   if (!scrollEl.value) return
   const el = scrollEl.value
   const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 8
-  autoScroll.value = atBottom
+  // Only scrolling up stops following: late image loads or a growing composer also leave us
+  // short of the bottom, but the user didn't ask for that
+  if (atBottom) autoScroll.value = true
+  else if (el.scrollTop < lastScrollTop) autoScroll.value = false
+  lastScrollTop = el.scrollTop
 }
 
 function scrollToBottom() {
