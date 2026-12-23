@@ -58,17 +58,6 @@
         class="hidden"
         @change="onFileInput"
       />
-      <button
-        type="button"
-        @click="fileInputEl?.click()"
-        :disabled="disabled || images.length >= MAX_ATTACHMENTS"
-        title="Attach images (you can also paste or drop them)"
-        class="self-end h-11 border border-gray-300 text-gray-500 px-2.5 rounded-lg hover:bg-gray-50 hover:text-gray-800 disabled:opacity-50 shrink-0"
-      >
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5">
-          <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-        </svg>
-      </button>
       <textarea
         ref="textareaEl"
         v-model="text"
@@ -81,12 +70,26 @@
         :style="{ height: height === null ? undefined : `${height}px`, minHeight: `${MIN_HEIGHT}px`, maxHeight: `${MAX_VIEWPORT_FRACTION * 100}vh` }"
         class="flex-1 min-w-0 border border-gray-300 rounded-lg px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:bg-gray-50 resize-none"
       ></textarea>
-      <button
-        type="button"
-        @click="submit"
-        :disabled="!canSubmit"
-        class="self-end h-11 bg-blue-600 text-white px-4 rounded-lg text-base font-medium hover:bg-blue-700 disabled:opacity-50"
-      >{{ submitLabel }}</button>
+      <!-- Attach + submit split the text box's height -->
+      <div class="flex flex-col gap-1.5 shrink-0">
+        <button
+          type="button"
+          @click="fileInputEl?.click()"
+          :disabled="disabled || images.length >= MAX_ATTACHMENTS"
+          title="Attach images (you can also paste or drop them)"
+          class="flex-1 min-h-0 flex items-center justify-center border border-gray-300 text-gray-500 rounded-lg hover:bg-gray-50 hover:text-gray-800 disabled:opacity-50"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5">
+            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          @click="submit"
+          :disabled="!canSubmit"
+          class="flex-1 min-h-0 flex items-center justify-center border border-transparent bg-blue-600 text-white px-4 rounded-lg text-base font-medium hover:bg-blue-700 disabled:opacity-50"
+        >{{ submitLabel }}</button>
+      </div>
     </div>
   </div>
 </template>
@@ -182,7 +185,7 @@ function onFileInput(e: Event) {
 
 // ─── Resizing ────────────────────────────────────────────────────────────────
 
-const MIN_HEIGHT = 44
+const MIN_HEIGHT = 66 // two rows; also leaves room for the stacked buttons
 const MAX_VIEWPORT_FRACTION = 0.6
 
 const textareaEl = ref<HTMLTextAreaElement | null>(null)
