@@ -446,6 +446,56 @@ export async function closePullRequest(repo: string, ticketId: string): Promise<
   }
 }
 
+/** Merge failure with a message fit for the UI and the HTTP status q should reply with. */
+export class MergeError extends Error {
+  constructor(message: string, readonly statusCode: number) {
+    super(message)
+  }
+}
+
+/**
+ * Merge the open PR for the ticket's branch (q/{ticketId}) and return the merged
+ * head SHA.  Prefers a squash merge, falling back to whichever method the repo
+ * allows.  If there is no open PR but the latest one was already merged, returns
+ * that PR's head SHA.  Throws MergeError if the PR can't be merged.
+ */
+export async function mergePullRequest(repo: string, ticketId: string): Promise<{ headSha: string }> {
+  if (!config.githubAppId || !config.githubPrivateKey) {
+    throw new MergeError('GitHub App is not configured', 503)
+  }
+  // Merging needs contents: write (never goes to a container)
+  const api = repoApi(repo, await getInstallationToken(repo, { pull_requests: 'write', contents: 'write' }))
+  const [owner] = repo.split('/')
+
+  const listRes = await api(`/pulls?state=open&head=${owner}:q/${ticketId}&per_page=1`)
+  if (!listRes.ok) throw new Error(`Failed to list PRs for q/${ticketId}: ${listRes.status} ${await listRes.text()}`)
+  const pulls = await listRes.json() as Array<{ number: number; head: { sha: string } }>
+  if (pulls.length === 0) {
+    const merged = await checkPRMerged(repo, ticketId)
+    if (merged) return merged
+    throw new MergeError('No open pull request found for this ticket', 409)
+  }
+
+  const { number: prNumber, head: { sha } } = pulls[0]
+  let message = ''
+  for (const method of ['squash', 'merge', 'rebase']) {
+    // `sha` makes GitHub refuse if the branch moved since we looked it up
+    const res = await api(`/pulls/${prNumber}/merge`, { method: 'PUT', body: { merge_method: method, sha } })
+    if (res.ok) {
+      console.log(`[github] Merged PR #${prNumber} for q/${ticketId} (${method})`)
+      return { headSha: sha }
+    }
+    const text = await res.text()
+    try { message = (JSON.parse(text) as { message?: string }).message ?? text } catch { message = text }
+    console.warn(`[github] Failed to merge PR #${prNumber} (${method}): ${res.status} ${message}`)
+    // 405 covers both "merge method disabled" (try the next one) and "not mergeable"
+    if (res.status === 405 && /(merges|merge commits) are not allowed/i.test(message)) continue
+    // 4xx: conflicts, failing checks, missing reviews, … — GitHub's message says which
+    throw new MergeError(`GitHub refused to merge PR #${prNumber}: ${message}`, res.status < 500 ? 409 : 502)
+  }
+  throw new MergeError(`GitHub refused to merge PR #${prNumber}: ${message}`, 409)
+}
+
 /** Remove a ticket's worktree */
 export async function removeWorktree(containerId: string, ticketId: string, logTag: string, log?: (line: string) => void): Promise<void> {
   const wt = worktreePath(ticketId)

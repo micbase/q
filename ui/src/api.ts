@@ -12,6 +12,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return res.json()
 }
 
+/** request() throws "<status>: <body>"; pull out the JSON `error` field when present */
+export function errorMessage(err: unknown): string {
+  const msg = (err as Error).message ?? String(err)
+  const body = msg.replace(/^\d+:\s*/, '')
+  try {
+    return JSON.parse(body).error ?? msg
+  } catch {
+    return msg
+  }
+}
+
 export const api = {
   // Projects
   listProjects: (): Promise<Project[]> =>
@@ -63,6 +74,10 @@ export const api = {
 
   archiveTicket: (id: string): Promise<void> =>
     request(`/tickets/${id}/archive`, { method: 'POST' }),
+
+  // Merges the ticket's PR on GitHub, then archives the ticket
+  mergeTicket: (id: string): Promise<void> =>
+    request(`/tickets/${id}/merge`, { method: 'POST' }),
 
   unarchiveTicket: (id: string): Promise<void> =>
     request(`/tickets/${id}/unarchive`, { method: 'POST' }),
