@@ -1008,6 +1008,10 @@ async function load(id: string) {
   })
 
   openStream(id)
+
+  // Start typing right away. The input is disabled until the status is loaded (and while the ticket runs)
+  await nextTick()
+  if (id === props.id) composerEl.value?.autoFocus()
 }
 
 onMounted(() => {
