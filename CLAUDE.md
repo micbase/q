@@ -130,6 +130,7 @@ Tables: `projects`, `tickets`, `messages`
 - `tickets.project_id` references `projects.id`
 - `tickets.container_status` tracks the Docker container lifecycle (`stopped` / `starting` / `running`)
 - `tickets.dev_server_status` tracks the dev server process (`stopped` / `starting` / `running` / `error`)
+- Deleting a project is a soft delete: `projects.status` becomes `deleted`, and its tickets and messages are kept but left out of listings
 - Conversation history is derived from `messages` on the fly via `getConversation()`
 
 ### Schema changes
