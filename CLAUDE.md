@@ -60,6 +60,7 @@ ui/src/
   main.ts                # Vue app + router
   App.vue                # Shell + dry-run banner
   api.ts                 # Typed fetch client
+  merges.ts              # Background PR merges: in-progress + failed state
   views/
     NewTicket.vue         # `/` and `/new`: empty conversation with the new-ticket composer at the bottom
     TicketDetail.vue      # SSE chat view + reply composer
@@ -221,7 +222,7 @@ Set `PROXY_DOMAIN` to enable reverse-proxying into dev servers running inside ti
 
 - **Parallel execution** — up to `MAX_CONCURRENT_TICKETS` (default 2) run simultaneously, each in its own container
 - **SSE over WebSocket** — simpler, auto-reconnects on mobile, no upgrade handshake
-- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done. When the merge watcher auto-archives a ticket (PR merged) it deletes the remote branch, but only if its tip still equals the merged PR head. Manual archive (`POST /api/tickets/:id/archive`) closes the PR and deletes the branch after saving its tip to the hidden ref `refs/q-archive/{ticket_id}`; unarchive recreates the branch from that ref, drops the ref and reopens the closed PR (`src/worker/branch-archive.ts`). The **Merge PR** button (`POST /api/tickets/:id/merge`, ticket must be done/paused/failed) merges the PR via the GitHub App (squash, or whichever method the repo allows), archives the ticket and deletes the merged branch; if GitHub refuses, its message is shown and the ticket is left as is
+- **Git branch per ticket** — Claude works in `q/{ticket_id}`, pushes on done. When the merge watcher auto-archives a ticket (PR merged) it deletes the remote branch, but only if its tip still equals the merged PR head. Manual archive (`POST /api/tickets/:id/archive`) closes the PR and deletes the branch after saving its tip to the hidden ref `refs/q-archive/{ticket_id}`; unarchive recreates the branch from that ref, drops the ref and reopens the closed PR (`src/worker/branch-archive.ts`). The **Merge PR** button (`POST /api/tickets/:id/merge`, ticket must be done/paused/failed) merges the PR via the GitHub App (squash, or whichever method the repo allows), archives the ticket and deletes the merged branch; if GitHub refuses, its message is shown and the ticket is left as is. The UI merges in the background: state lives in `ui/src/merges.ts`, so the user can switch tickets meanwhile, and failures show as a banner in `App.vue`
 - **PostgreSQL external** — no compose file; `DB_HOST` etc. point at wherever PostgreSQL runs
 - **q invokes claude CLI via docker exec** — no SDK dependency in q; CLI runs inside project containers
 - **Containers are stateless** — full conversation history flattened and piped each run; no ~/.claude/ persistence needed
