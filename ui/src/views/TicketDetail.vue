@@ -310,17 +310,17 @@
       </template>
     </div>
 
-    <!-- Reply error -->
-    <div v-if="replyError" class="px-5 py-1 shrink-0">
-      <p class="text-red-600 text-sm">{{ replyError }}</p>
-    </div>
-
-    <!-- Reply box (paste or drop images onto it) -->
-    <div
-      :class="['border-t px-4 pt-2 pb-3 flex flex-col gap-2 shrink-0 transition-colors', dragActive ? 'border-blue-400 bg-blue-50' : 'border-gray-200']"
-      @dragover.prevent="onDragOver"
-      @dragleave="dragActive = false"
-      @drop.prevent="onDrop"
+    <!-- Reply box -->
+    <Composer
+      ref="composerEl"
+      v-model="reply"
+      v-model:error="replyError"
+      :disabled="inputDisabled"
+      :placeholder="ticketStatus === 'done' ? 'Follow up...' : 'Type your reply...'"
+      submit-label="Send"
+      height-key="q:reply-height"
+      @submit="sendReply"
+      @resize="scrollToBottom"
     >
       <!-- Model/effort for the next turn -->
       <div class="flex items-start gap-2 text-xs">
@@ -328,66 +328,18 @@
           v-model="replyModel"
           :disabled="inputDisabled"
           title="Model for the next turn"
-          select-class="border border-gray-300 rounded-lg px-1.5 py-1 text-xs bg-white text-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+          :select-class="COMPACT_SELECT"
         />
         <select
           v-model="replyEffort"
           :disabled="inputDisabled"
           title="Effort for the next turn"
-          class="border border-gray-300 rounded-lg px-1.5 py-1 text-xs bg-white text-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+          :class="COMPACT_SELECT"
         >
           <option v-for="e in EFFORT_OPTIONS" :key="e.value" :value="e.value">{{ e.label }}</option>
         </select>
       </div>
-      <!-- Pending image attachments -->
-      <div v-if="pendingImages.length || preparingImages" class="flex flex-wrap gap-2">
-        <div v-for="(img, i) in pendingImages" :key="img.previewUrl" class="relative">
-          <img :src="img.previewUrl" :alt="img.name ?? 'image'" :title="img.name" class="h-16 w-16 object-cover rounded-lg border border-gray-200" />
-          <button
-            @click="removePendingImage(i)"
-            :disabled="sending"
-            title="Remove image"
-            class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-gray-700 text-white text-xs leading-none flex items-center justify-center hover:bg-gray-900"
-          >×</button>
-        </div>
-        <div v-if="preparingImages" class="h-16 w-16 rounded-lg border border-dashed border-gray-300 flex items-center justify-center text-xs text-gray-400 animate-pulse">…</div>
-      </div>
-      <div class="flex gap-2">
-        <input
-          ref="fileInputEl"
-          type="file"
-          accept="image/*"
-          multiple
-          class="hidden"
-          @change="onFileInput"
-        />
-        <button
-          @click="fileInputEl?.click()"
-          :disabled="inputDisabled || pendingImages.length >= MAX_ATTACHMENTS"
-          title="Attach images (you can also paste or drop them)"
-          class="border border-gray-300 text-gray-500 px-2.5 rounded-lg hover:bg-gray-50 hover:text-gray-800 disabled:opacity-50 shrink-0"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5">
-            <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-          </svg>
-        </button>
-        <textarea
-          v-model="reply"
-          @paste="onPaste"
-          :placeholder="ticketStatus === 'done' ? 'Follow up...' : 'Type your reply...'"
-          :disabled="inputDisabled"
-          @keydown.enter.meta.prevent="sendReply"
-          @keydown.enter.ctrl.prevent="sendReply"
-          rows="2"
-          class="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:bg-gray-50 resize-none"
-        ></textarea>
-        <button
-          @click="sendReply"
-          :disabled="!canSend"
-          class="bg-blue-600 text-white px-4 rounded-lg text-base font-medium hover:bg-blue-700 disabled:opacity-50"
-        >Send</button>
-      </div>
-    </div>
+    </Composer>
 
     <!-- ===== MOBILE BOTTOM SHEET ===== -->
     <Transition name="sheet">
@@ -588,11 +540,11 @@ import { bus } from '../bus'
 import StatusChip from '../components/StatusChip.vue'
 import PriorityPips from '../components/PriorityPips.vue'
 import EditDiff from '../components/EditDiff.vue'
-import { EFFORT_OPTIONS } from '../models'
+import { EFFORT_OPTIONS, COMPACT_SELECT } from '../models'
+import Composer from '../components/Composer.vue'
 import ModelPicker from '../components/ModelPicker.vue'
 import { marked } from 'marked'
-import { prepareImage, imageFilesFrom, MAX_ATTACHMENTS, type PendingImage } from '../images'
-import type { AttachmentMeta } from '../../../shared/types'
+import type { AttachmentInput, AttachmentMeta } from '../../../shared/types'
 import DOMPurify from 'dompurify'
 
 interface DisplayMsg {
@@ -674,70 +626,7 @@ const isDevServerActive = computed(() =>
 
 const inputDisabled = computed(() => sending.value || isRunning.value)
 
-// Images queued for the next reply (pasted, dropped, or picked via the attach button)
-const pendingImages = ref<PendingImage[]>([])
-const preparingImages = ref(0)
-const dragActive = ref(false)
-const fileInputEl = ref<HTMLInputElement | null>(null)
-
-const canSend = computed(() =>
-  !inputDisabled.value && preparingImages.value === 0 && (!!reply.value.trim() || pendingImages.value.length > 0)
-)
-
-async function addImages(files: File[]) {
-  if (!files.length) return
-  replyError.value = ''
-  const room = MAX_ATTACHMENTS - pendingImages.value.length - preparingImages.value
-  if (files.length > room) {
-    replyError.value = `At most ${MAX_ATTACHMENTS} images per reply`
-    files = files.slice(0, Math.max(0, room))
-  }
-  await Promise.all(files.map(async (f) => {
-    preparingImages.value++
-    try {
-      pendingImages.value.push(await prepareImage(f))
-    } catch (err) {
-      replyError.value = err instanceof Error ? err.message : 'Failed to attach image'
-    } finally {
-      preparingImages.value--
-    }
-  }))
-}
-
-function removePendingImage(i: number) {
-  const [img] = pendingImages.value.splice(i, 1)
-  if (img) URL.revokeObjectURL(img.previewUrl)
-}
-
-function clearPendingImages() {
-  for (const img of pendingImages.value) URL.revokeObjectURL(img.previewUrl)
-  pendingImages.value = []
-}
-
-function onPaste(e: ClipboardEvent) {
-  if (inputDisabled.value) return
-  const files = imageFilesFrom(e.clipboardData)
-  if (!files.length) return // plain text paste — let the textarea handle it
-  e.preventDefault()
-  void addImages(files)
-}
-
-function onDragOver(e: DragEvent) {
-  if (inputDisabled.value) return
-  if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) dragActive.value = true
-}
-
-function onDrop(e: DragEvent) {
-  dragActive.value = false
-  if (inputDisabled.value) return
-  void addImages(imageFilesFrom(e.dataTransfer))
-}
-
-function onFileInput(e: Event) {
-  const input = e.target as HTMLInputElement
-  void addImages(Array.from(input.files ?? []))
-  input.value = '' // allow re-selecting the same file
-}
+const composerEl = ref<InstanceType<typeof Composer> | null>(null)
 
 const devUrl = computed(() => ticket.value?.dev_url ?? null)
 
@@ -931,8 +820,7 @@ async function copyLogs() {
   } catch { /* ignore */ }
 }
 
-async function sendReply() {
-  if (!canSend.value) return
+async function sendReply(attachments: AttachmentInput[]) {
   sending.value = true
   replyError.value = ''
   try {
@@ -942,15 +830,13 @@ async function sendReply() {
     await api.reply(props.id, reply.value.trim(), {
       ...(modelChanged && { model: replyModel.value || null }),
       ...(effortChanged && { effort: replyEffort.value || null }),
-      ...(pendingImages.value.length && {
-        attachments: pendingImages.value.map(({ media_type, data, name }) => ({ media_type, data, name })),
-      }),
+      ...(attachments.length && { attachments }),
     })
     if ((modelChanged || effortChanged) && ticket.value) {
       ticket.value = { ...ticket.value, model: replyModel.value || undefined, effort: replyEffort.value || undefined }
     }
     reply.value = ''
-    clearPendingImages()
+    composerEl.value?.clearImages()
   } catch (err) {
     replyError.value = err instanceof Error ? err.message : 'Failed to send reply'
   } finally {
@@ -1134,7 +1020,7 @@ onMounted(() => {
   load(props.id)
   nextTick(() => scrollEl.value?.addEventListener('scroll', onScroll, { passive: true }))
 })
-watch(() => props.id, (id) => { clearPendingImages(); load(id) })
+watch(() => props.id, (id) => { composerEl.value?.clearImages(); load(id) })
 
 // Poll logs every 2s while the drawer is open and the dev server is active
 watchEffect((onCleanup) => {
@@ -1160,7 +1046,6 @@ onUnmounted(() => {
   unsubModel?.()
   scrollEl.value?.removeEventListener('scroll', onScroll)
   if (logsPollHandle) clearInterval(logsPollHandle)
-  clearPendingImages()
 })
 </script>
 

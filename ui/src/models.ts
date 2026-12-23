@@ -27,3 +27,7 @@ export const EFFORT_OPTIONS = [
   { value: 'xhigh', label: 'Extra-high effort' },
   { value: 'max', label: 'Max effort' },
 ]
+
+/** Styling for the small option selects above a composer's text box */
+export const COMPACT_SELECT =
+  'border border-gray-300 rounded-lg px-1.5 py-1 text-xs bg-white text-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50'

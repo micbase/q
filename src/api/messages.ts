@@ -3,7 +3,7 @@ import * as db from '../db/queries'
 import { withTransaction } from '../db/connection'
 import { emitMessage, emitTicketStatusChange } from '../broker/emit'
 import { normalizeEffort, normalizeModel } from './model'
-import type { AttachmentMeta } from '../../shared/types'
+import type { AttachmentInput, AttachmentMeta } from '../../shared/types'
 import {
   ALLOWED_IMAGE_TYPES, attachmentsEnabled, attachmentsDisabledReason,
   saveAttachment, deleteAttachments, readAttachment,
@@ -18,26 +18,22 @@ interface AttachmentParams {
   file: string
 }
 
-interface ReplyAttachment {
-  media_type: string
-  data: string           // base64-encoded image bytes (no data: URL prefix)
-  name?: string
-}
-
 interface ReplyBody {
   content?: string
   model?: string | null   // if present, switch the ticket's model before re-queueing
   effort?: string | null  // if present, switch the ticket's effort before re-queueing
-  attachments?: ReplyAttachment[]
+  attachments?: AttachmentInput[]
 }
 
 export const MAX_ATTACHMENTS = 10
 // The API rejects images over 5 MB once base64-encoded, i.e. ~3.75 MB of raw bytes
 export const MAX_ATTACHMENT_BYTES = Math.floor(5 * 1024 * 1024 * 3 / 4)
+// Room for MAX_ATTACHMENTS base64 images plus the text
+export const ATTACHMENTS_BODY_LIMIT = MAX_ATTACHMENTS * Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 1024 * 1024
 
 type ParsedAttachment = { mediaType: string; data: Buffer; name?: string }
 
-/** Validate and decode reply attachments; returns an error string on invalid input */
+/** Validate and decode uploaded attachments; returns an error string on invalid input */
 export function parseAttachments(input: unknown): ParsedAttachment[] | string {
   if (input === undefined || input === null) return []
   if (!Array.isArray(input)) return 'attachments must be an array'
@@ -84,8 +80,7 @@ export async function messageRoutes(app: FastifyInstance) {
 
   // POST /api/tickets/:id/reply
   app.post<{ Params: TicketParams; Body: ReplyBody }>('/tickets/:id/reply', {
-    // Room for MAX_ATTACHMENTS base64 images plus the text
-    bodyLimit: MAX_ATTACHMENTS * Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 1024 * 1024,
+    bodyLimit: ATTACHMENTS_BODY_LIMIT,
   }, async (req, reply) => {
     const content = typeof req.body?.content === 'string' ? req.body.content.trim() : ''
     const attachments = parseAttachments(req.body?.attachments)

@@ -81,27 +81,29 @@ class Scheduler {
     const sessionId = await db.getLastClaudeSessionId(ticket.id)
     const isResume = !!sessionId
     let prompt: string
-    let images: ClaudeImage[] = []
+    let attachments: AttachmentMeta[]
+    const images: ClaudeImage[] = []
 
     if (isResume) {
       const lastMsg = await db.getLastUserMessage(ticket.id)
       prompt = lastMsg?.content ?? ''
-      if (lastMsg?.attachments.length) {
-        const found: AttachmentMeta[] = []
-        for (const meta of lastMsg.attachments) {
-          const att = await readAttachment(ticket.id, meta.file)
-          if (!att) { ticketLog(ticket.id, `attachment missing on disk: ${meta.file}`); continue }
-          images.push({ media_type: att.mediaType, data: att.data.toString('base64') })
-          found.push(meta)
-        }
-        // Tell Claude where the files are so it can use them, not just look at them
-        if (found.length && !config.dryRun) prompt = withAttachmentPaths(prompt, found)
-      }
-      ticketLog(ticket.id, `resuming session ${sessionId}${images.length ? ` with ${images.length} image(s)` : ''}`)
+      attachments = lastMsg?.attachments ?? []
     } else {
       prompt = buildInitialPrompt(ticket)
-      ticketLog(ticket.id, `starting: "${ticket.title}"`)
+      attachments = await db.getInitialAttachments(ticket.id)
     }
+
+    const found: AttachmentMeta[] = []
+    for (const meta of attachments) {
+      const att = await readAttachment(ticket.id, meta.file)
+      if (!att) { ticketLog(ticket.id, `attachment missing on disk: ${meta.file}`); continue }
+      images.push({ media_type: att.mediaType, data: att.data.toString('base64') })
+      found.push(meta)
+    }
+    // Tell Claude where the files are so it can use them, not just look at them
+    if (found.length && !config.dryRun) prompt = withAttachmentPaths(prompt, found)
+    ticketLog(ticket.id, (isResume ? `resuming session ${sessionId}` : `starting: "${ticket.title}"`) +
+      (images.length ? ` with ${images.length} image(s)` : ''))
 
     const log = (line: string) => appendLog(ticket.id, line)
 

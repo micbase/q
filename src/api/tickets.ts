@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { Ticket } from '../../shared/types'
+import type { AttachmentInput, AttachmentMeta, Ticket } from '../../shared/types'
 import * as db from '../db/queries'
 import { withTransaction } from '../db/connection'
 import { emitMessage, emitTicketStatusChange } from '../broker/emit'
@@ -7,14 +7,17 @@ import { getLogs } from '../logs/log-buffer'
 import { mergeAndArchive, onTicketArchived, onTicketUnarchived } from '../worker/branch-archive'
 import { MergeError } from '../worker/github'
 import { normalizeEffort, normalizeModel } from './model'
+import { ATTACHMENTS_BODY_LIMIT, parseAttachments } from './messages'
+import { attachmentsEnabled, attachmentsDisabledReason, saveAttachment, deleteAttachments } from '../worker/attachments'
 
 interface CreateTicketBody {
   project_id: string
   title: string
-  description: string
+  description?: string    // may be empty if images are attached
   priority?: number
   model?: string | null
   effort?: string | null
+  attachments?: AttachmentInput[]
 }
 
 interface UpdateTicketBody {
@@ -36,11 +39,21 @@ export async function ticketRoutes(app: FastifyInstance) {
   })
 
   // POST /api/tickets
-  app.post<{ Body: CreateTicketBody }>('/tickets', async (req, reply) => {
-    const { project_id, title, description } = req.body
+  app.post<{ Body: CreateTicketBody }>('/tickets', {
+    bodyLimit: ATTACHMENTS_BODY_LIMIT,
+  }, async (req, reply) => {
+    const { project_id, title } = req.body
+    const description = req.body.description ?? ''
     const priority = Number(req.body.priority ?? 3)
-    if (!project_id || !title || !description) {
-      return reply.status(400).send({ error: 'project_id, title, description are required' })
+    const attachments = parseAttachments(req.body.attachments)
+    if (typeof attachments === 'string') {
+      return reply.status(400).send({ error: attachments })
+    }
+    if (!project_id || !title || (!description && !attachments.length)) {
+      return reply.status(400).send({ error: 'project_id, title, and a description or attachments are required' })
+    }
+    if (attachments.length && !attachmentsEnabled()) {
+      return reply.status(503).send({ error: `Image uploads unavailable: ${attachmentsDisabledReason()}` })
     }
     if (!Number.isInteger(priority) || priority < 1 || priority > 5) {
       return reply.status(400).send({ error: 'priority must be an integer 1-5' })
@@ -58,12 +71,25 @@ export async function ticketRoutes(app: FastifyInstance) {
       return reply.status(404).send({ error: 'Project not found' })
     }
 
-    const ticket = await withTransaction(async (tx) => {
-      const t = await db.insertTicket(project.name, project_id, title, description, priority, model, effort, tx)
-      await emitMessage(t.id, description, 'text', 'user', {}, tx)
-      await emitTicketStatusChange(t.id, 'queued', undefined, tx)
-      return t
-    })
+    // Files are written inside the transaction (before the scheduler can see the ticket) and removed if it fails
+    let ticketId = ''
+    const saved: AttachmentMeta[] = []
+    let ticket: Ticket
+    try {
+      ticket = await withTransaction(async (tx) => {
+        const t = await db.insertTicket(project.name, project_id, title, description, priority, model, effort, tx)
+        ticketId = t.id
+        for (const a of attachments) {
+          saved.push(await saveAttachment(t.id, a.mediaType, a.data, a.name))
+        }
+        await emitMessage(t.id, description, 'text', 'user', { attachments: saved }, tx)
+        await emitTicketStatusChange(t.id, 'queued', undefined, tx)
+        return t
+      })
+    } catch (err) {
+      if (saved.length) await deleteAttachments(ticketId, saved)
+      throw err
+    }
 
     return reply.status(201).send(ticket)
   })
