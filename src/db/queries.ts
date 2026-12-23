@@ -360,6 +360,15 @@ export async function getLastUserMessage(
   return rows.length ? { content: rows[0].content, attachments: rows[0].attachments ?? [] } : null
 }
 
+/** Images uploaded with the ticket itself, i.e. on its first user message */
+export async function getInitialAttachments(ticketId: string, q: DB = defaultDB): Promise<AttachmentMeta[]> {
+  const { rows } = await q.query(
+    "SELECT attachments FROM messages WHERE ticket_id = $1 AND role = 'user' ORDER BY created_at ASC LIMIT 1",
+    [ticketId]
+  )
+  return rows[0]?.attachments ?? []
+}
+
 export async function getLastClaudeSessionId(ticketId: string, q: DB = defaultDB): Promise<string | null> {
   const { rows } = await q.query(
     "SELECT claude_session_id FROM messages WHERE ticket_id = $1 AND claude_session_id IS NOT NULL ORDER BY created_at DESC LIMIT 1",

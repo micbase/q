@@ -61,10 +61,11 @@ ui/src/
   App.vue                # Shell + dry-run banner
   api.ts                 # Typed fetch client
   views/
-    NewTicket.vue         # Create form (project selector)
-    TicketDetail.vue      # SSE chat view + reply box
+    NewTicket.vue         # `/` and `/new`: empty conversation with the new-ticket composer at the bottom
+    TicketDetail.vue      # SSE chat view + reply composer
     Auth.vue              # Claude login status + login flow
   components/
+    Composer.vue          # Shared bottom input box: text, images, drag-to-resize, options slot
     StatusChip.vue
     PriorityPips.vue
     ProjectTree.vue       # Left sidebar: projects + tickets grouped
@@ -172,12 +173,12 @@ Containers are stateless. Conversation history is derived from the `messages` ta
 
 ## Image Attachments
 
-- The reply box accepts images via the 📎 button, paste (Ctrl/Cmd+V), or drag-and-drop. `ui/src/images.ts` downscales/re-encodes as JPEG if an image is over 2000px on its long side, over 3.5 MB, or in a type Claude can't read (e.g. HEIC).
-- `POST /api/tickets/:id/reply` takes `attachments: [{ media_type, data (base64), name? }]` (png/jpeg/gif/webp, max 10, ≤3.75 MB decoded each, which is the API's 5 MB base64 limit). `content` may be empty if images are attached.
-- **Storage is on disk**, not in the DB: `${ATTACHMENTS_DIR}/<ticketId>/<id>.<ext>` (`src/worker/attachments.ts`). Files are written via temp file + rename inside the reply transaction and deleted if it fails. `messages.attachments` (JSONB) holds only metadata (`{id, file, media_type, name, size}`). `GET /api/tickets/:id/attachments/:file` serves the bytes; `file` must match `<21 [a-z0-9]>.<png|jpg|gif|webp>`, so paths can't escape the ticket dir.
+- The new-ticket and reply boxes (`Composer.vue`) accept images via the 📎 button, paste (Ctrl/Cmd+V), or drag-and-drop. `ui/src/images.ts` downscales/re-encodes as JPEG if an image is over 2000px on its long side, over 3.5 MB, or in a type Claude can't read (e.g. HEIC).
+- `POST /api/tickets` and `POST /api/tickets/:id/reply` take `attachments: [{ media_type, data (base64), name? }]` (png/jpeg/gif/webp, max 10, ≤3.75 MB decoded each, which is the API's 5 MB base64 limit). `description`/`content` may be empty if images are attached.
+- **Storage is on disk**, not in the DB: `${ATTACHMENTS_DIR}/<ticketId>/<id>.<ext>` (`src/worker/attachments.ts`). Files are written via temp file + rename inside the create/reply transaction and deleted if it fails. `messages.attachments` (JSONB) holds only metadata (`{id, file, media_type, name, size}`). `GET /api/tickets/:id/attachments/:file` serves the bytes; `file` must match `<21 [a-z0-9]>.<png|jpg|gif|webp>`, so paths can't escape the ticket dir.
 - Unlike `PROJECTS_DIR`/`SESSIONS_DIR` (only used as Docker bind sources), q reads and writes `ATTACHMENTS_DIR` itself. If q runs in Docker, bind-mount it at the **same path** inside q as on the host (`-v /host/q/attachments:/host/q/attachments`). At startup `initAttachments()` disables uploads (503 with the reason; warning in logs) if the dir isn't writable, or if q is in a container and the dir resolves to the container's own filesystem (no bind mount, per `/proc/self/mountinfo`). In that case files would be invisible to ticket containers. It can't detect a mount at the same path that points at a *different* host dir.
 - Each ticket container bind-mounts its dir read-only at `/attachments`. q creates the dir before creating the container, and later uploads appear through the mount.
-- When the resumed turn's last user message has images, `callClaude` adds `--input-format stream-json` and writes one user message to stdin: image blocks, then the text plus a note listing the `/attachments/...` paths, so Claude can both see the images and copy them into the repo. Turns without images still pipe plain text.
+- When the turn's user message has images (the ticket's first message on a new session, the last one on resume), `callClaude` adds `--input-format stream-json` and writes one user message to stdin: image blocks, then the text plus a note listing the `/attachments/...` paths, so Claude can both see the images and copy them into the repo. Turns without images still pipe plain text.
 - Files are kept when a ticket is (soft-)deleted. Dry run ignores attachments.
 
 ## Model Selection

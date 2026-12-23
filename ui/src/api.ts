@@ -1,4 +1,4 @@
-import type { Project, Ticket, Message, MessageStreamEvent, StatusStreamEvent, CreateTicketInput, Status, ClaudeAuthStatus } from '../../shared/types'
+import type { Project, Ticket, Message, MessageStreamEvent, StatusStreamEvent, CreateTicketInput, AttachmentInput, Status, ClaudeAuthStatus } from '../../shared/types'
 
 const BASE = '/api'
 
@@ -90,7 +90,7 @@ export const api = {
   reply: (
     id: string,
     content: string,
-    opts: { model?: string | null; effort?: string | null; attachments?: { media_type: string; data: string; name?: string }[] } = {},
+    opts: { model?: string | null; effort?: string | null; attachments?: AttachmentInput[] } = {},
   ): Promise<void> =>
     request(`/tickets/${id}/reply`, {
       method: 'POST',

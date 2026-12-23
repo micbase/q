@@ -121,4 +121,12 @@ export interface CreateTicketInput {
   priority: number
   model?: string
   effort?: string
+  attachments?: AttachmentInput[]
+}
+
+/** An image upload, as sent to the create-ticket and reply endpoints */
+export interface AttachmentInput {
+  media_type: string
+  data: string           // base64-encoded image bytes (no data: URL prefix)
+  name?: string
 }
