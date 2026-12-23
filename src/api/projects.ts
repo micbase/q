@@ -79,7 +79,7 @@ export async function projectRoutes(app: FastifyInstance) {
     return reply.send(updated!)
   })
 
-  // DELETE /api/projects/:id
+  // DELETE /api/projects/:id — soft delete (sets status to deleted, keeps all records)
   app.delete<{ Params: ProjectParams }>('/projects/:id', async (req, reply) => {
     const project = await db.getProject(req.params.id)
     if (!project) return reply.status(404).send({ error: 'Not found' })

@@ -187,7 +187,7 @@
       <div class="bg-white rounded-xl shadow-xl p-5 max-w-sm w-full mx-4">
         <h3 class="font-semibold text-gray-900 mb-2">Delete project?</h3>
         <p class="text-sm text-gray-600 mb-4">
-          This will permanently delete <strong>{{ deleteTarget.name }}</strong> and all its tickets. This cannot be undone.
+          <strong>{{ deleteTarget.name }}</strong> will be marked as deleted and hidden along with its tickets. No records are removed from the database.
         </p>
         <p v-if="deleteError" class="text-red-600 text-sm mb-3">{{ deleteError }}</p>
         <div class="flex gap-2 justify-end">

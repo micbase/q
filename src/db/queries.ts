@@ -138,6 +138,7 @@ export async function archiveProject(id: string, q: DB = defaultDB): Promise<voi
   await q.query("UPDATE projects SET status = 'archived', updated_at = $1 WHERE id = $2", [ts, id])
 }
 
+/** Soft delete: only marks the project deleted. Its tickets and messages are kept, but hidden from listings. */
 export async function deleteProject(id: string, q: DB = defaultDB): Promise<void> {
   const active = await countActiveTicketsForProject(id, q)
   if (active > 0) throw new Error('Cannot delete project with active tickets')
@@ -147,9 +148,13 @@ export async function deleteProject(id: string, q: DB = defaultDB): Promise<void
 
 // ─── Tickets ─────────────────────────────────────────────────────────────────
 
+/** Lists tickets, leaving out deleted ones and those of deleted projects. */
 export async function listTickets(q: DB = defaultDB): Promise<Ticket[]> {
   const { rows } = await q.query(
-    "SELECT * FROM tickets WHERE status != 'deleted' ORDER BY (status = 'paused') DESC, priority ASC, created_at ASC"
+    `SELECT * FROM tickets
+     WHERE status != 'deleted'
+       AND project_id NOT IN (SELECT id FROM projects WHERE status = 'deleted')
+     ORDER BY (status = 'paused') DESC, priority ASC, created_at ASC`
   )
   return rows.map(mapTicket)
 }
@@ -245,13 +250,13 @@ export async function unarchiveTicket(id: string, q: DB = defaultDB): Promise<vo
   )
 }
 
-/** Returns done tickets belonging to projects that have a github_repo configured. */
+/** Returns done tickets belonging to non-deleted projects that have a github_repo configured. */
 export async function listDoneTicketsWithRepo(q: DB = defaultDB): Promise<Array<{ ticket_id: string; github_repo: string }>> {
   const { rows } = await q.query(
     `SELECT t.id AS ticket_id, p.github_repo
      FROM tickets t
      JOIN projects p ON p.id = t.project_id
-     WHERE t.status = 'done' AND p.github_repo IS NOT NULL`
+     WHERE t.status = 'done' AND p.status != 'deleted' AND p.github_repo IS NOT NULL`
   )
   return rows.map(r => ({ ticket_id: r.ticket_id, github_repo: r.github_repo }))
 }
