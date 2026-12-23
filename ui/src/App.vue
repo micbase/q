@@ -41,6 +41,21 @@
       DRY RUN MODE — Claude is not being called
     </div>
 
+    <!-- Failed PR merges (they run in the background, so the user may be on any page) -->
+    <div
+      v-for="[id, failure] in mergeFailures"
+      :key="id"
+      role="alert"
+      class="bg-red-50 border-b border-red-200 text-red-700 text-sm px-4 py-2 flex items-start gap-3 shrink-0"
+    >
+      <span class="flex-1 min-w-0 break-words">
+        Failed to merge PR for
+        <RouterLink :to="`/tickets/${id}`" class="font-medium underline">{{ failure.title }}</RouterLink>:
+        {{ failure.message }}
+      </span>
+      <button @click="mergeFailures.delete(id)" class="text-red-400 hover:text-red-700 shrink-0" aria-label="Dismiss">✕</button>
+    </div>
+
     <!-- Layout -->
     <div class="flex flex-1 min-h-0">
       <!-- Left: project tree — desktop only -->
@@ -169,6 +184,7 @@ import { useRoute } from 'vue-router'
 import { api } from './api'
 import type { Status } from '../../shared/types'
 import { bus } from './bus'
+import { mergeFailures } from './merges'
 import ProjectTree from './components/ProjectTree.vue'
 
 const status = ref<Status | null>(null)

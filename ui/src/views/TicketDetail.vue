@@ -22,7 +22,7 @@
             </template>
           </div>
 
-          <!-- Right: PR link + dev link + status + restart + overflow -->
+          <!-- Right: merge + PR link + dev link + status + restart + overflow -->
           <div class="flex items-center gap-2 shrink-0">
             <!-- Dev server status indicator -->
             <div v-if="ticket" class="flex items-center gap-1.5">
@@ -36,19 +36,20 @@
               <span class="text-xs text-gray-500">{{ devServerStatus }}</span>
             </div>
 
+            <button
+              v-if="canMerge || merging"
+              @click="mergeConfirmOpen = true"
+              :disabled="merging"
+              title="Merge PR and archive ticket"
+              class="text-sm text-white bg-green-600 hover:bg-green-700 font-medium rounded px-2.5 py-1 transition-colors disabled:opacity-50 disabled:pointer-events-none"
+            >{{ merging ? 'Merging…' : 'Merge PR' }}</button>
+
             <a
               v-if="ticket?.pr_url"
               :href="ticket.pr_url"
               target="_blank"
               class="text-sm text-green-700 hover:text-green-900 font-medium flex items-center gap-0.5"
             >PR <span class="text-xs">↗</span></a>
-
-            <button
-              v-if="canMerge"
-              @click="openMergeConfirm"
-              title="Merge PR and archive ticket"
-              class="text-sm text-white bg-green-600 hover:bg-green-700 font-medium rounded px-2.5 py-1 transition-colors"
-            >Merge PR</button>
 
             <a
               v-if="devUrl"
@@ -95,7 +96,8 @@
                 <button
                   v-if="ticketStatus !== 'archived' && ticketStatus !== 'deleted'"
                   @click="archiveConfirmOpen = true; desktopMenuOpen = false"
-                  class="w-full text-left px-4 py-2 text-sm text-purple-700 hover:bg-purple-50"
+                  :disabled="merging"
+                  class="w-full text-left px-4 py-2 text-sm text-purple-700 hover:bg-purple-50 disabled:opacity-40"
                 >Archive ticket</button>
                 <button
                   v-if="ticketStatus === 'archived'"
@@ -105,7 +107,8 @@
                 >Unarchive ticket</button>
                 <button
                   @click="deleteConfirmOpen = true; desktopMenuOpen = false"
-                  class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50"
+                  :disabled="merging"
+                  class="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-40"
                 >Delete ticket</button>
               </div>
             </div>
@@ -142,8 +145,9 @@
           <StatusChip v-if="ticket" :status="ticketStatus" class="shrink-0" />
         </div>
 
-        <!-- Right: status dot + ··· -->
+        <!-- Right: merging label + status dot + ··· -->
         <div v-if="ticket" class="flex items-center gap-1 shrink-0">
+          <span v-if="merging" class="text-xs font-medium text-green-700 mr-1">Merging…</span>
           <span :class="[
             'inline-block w-2 h-2 rounded-full',
             devServerStatus === 'running' ? 'bg-green-500' :
@@ -365,10 +369,11 @@
               class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-green-700 hover:bg-gray-50"
             >Open PR <span class="text-sm">↗</span></a>
             <button
-              v-if="canMerge"
-              @click="openMergeConfirm(); mobileSheetOpen = false"
-              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-green-700 hover:bg-gray-50"
-            >Merge PR</button>
+              v-if="canMerge || merging"
+              @click="mergeConfirmOpen = true; mobileSheetOpen = false"
+              :disabled="merging"
+              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-green-700 hover:bg-gray-50 disabled:opacity-40"
+            >{{ merging ? 'Merging…' : 'Merge PR' }}</button>
             <button
               v-if="devUrl"
               @click="openDevPopup(); mobileSheetOpen = false"
@@ -399,7 +404,8 @@
             <button
               v-if="ticketStatus !== 'archived' && ticketStatus !== 'deleted'"
               @click="archiveConfirmOpen = true; mobileSheetOpen = false"
-              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-purple-700 hover:bg-purple-50"
+              :disabled="merging"
+              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-purple-700 hover:bg-purple-50 disabled:opacity-40"
             >Archive ticket</button>
             <button
               v-if="ticketStatus === 'archived'"
@@ -409,7 +415,8 @@
             >Unarchive ticket</button>
             <button
               @click="deleteConfirmOpen = true; mobileSheetOpen = false"
-              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-red-600 hover:bg-red-50"
+              :disabled="merging"
+              class="w-full flex items-center gap-3 px-5 py-3.5 text-base text-red-600 hover:bg-red-50 disabled:opacity-40"
             >Delete ticket</button>
           </div>
           <!-- bottom safe area spacer -->
@@ -467,18 +474,15 @@
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-sm p-6">
           <h2 class="text-base font-semibold text-gray-900 mb-1">Merge PR?</h2>
           <p class="text-sm text-gray-500 mb-5">Merge the pull request on GitHub, delete its branch and archive this ticket.</p>
-          <p v-if="mergeError" class="text-sm text-red-600 mb-5 break-words">{{ mergeError }}</p>
           <div class="flex gap-3 justify-end">
             <button
               @click="mergeConfirmOpen = false"
-              :disabled="merging"
-              class="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 disabled:opacity-50"
+              class="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 bg-gray-100 hover:bg-gray-200"
             >Cancel</button>
             <button
-              @click="mergeTicket"
-              :disabled="merging"
-              class="px-4 py-2 rounded-lg text-sm font-medium text-white bg-green-600 hover:bg-green-700 disabled:opacity-50"
-            >{{ merging ? 'Merging…' : 'Merge' }}</button>
+              @click="confirmMerge"
+              class="px-4 py-2 rounded-lg text-sm font-medium text-white bg-green-600 hover:bg-green-700"
+            >Merge</button>
           </div>
         </div>
       </div>
@@ -535,9 +539,10 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, watchEffect } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, errorMessage } from '../api'
+import { api } from '../api'
 import type { Ticket, MessageStreamEvent, MessageType, DevServerStatus } from '../../../shared/types'
 import { bus } from '../bus'
+import { isMerging, mergeTicket } from '../merges'
 import StatusChip from '../components/StatusChip.vue'
 import PriorityPips from '../components/PriorityPips.vue'
 import EditDiff from '../components/EditDiff.vue'
@@ -602,8 +607,7 @@ const logsScrollEl = ref<HTMLElement | null>(null)
 const logsAutoScroll = ref(true)
 let logsPollHandle: ReturnType<typeof setInterval> | null = null
 const mergeConfirmOpen = ref(false)
-const merging = ref(false)
-const mergeError = ref('')
+const merging = computed(() => isMerging(props.id))
 const canMerge = computed(() =>
   !!ticket.value?.pr_url && ['done', 'paused', 'failed'].includes(ticketStatus.value))
 const archiveConfirmOpen = ref(false)
@@ -885,29 +889,13 @@ async function stopDevServer() {
   }
 }
 
-function openMergeConfirm() {
-  mergeError.value = ''
-  mergeConfirmOpen.value = true
-}
-
-async function mergeTicket() {
-  if (merging.value) return
+// Runs in the background: the modal closes right away and the user can move on
+async function confirmMerge() {
   const id = props.id
-  merging.value = true
-  mergeError.value = ''
-  try {
-    await api.mergeTicket(id)
-    bus.refresh()
-    // The user may have switched tickets while GitHub was merging
-    if (props.id === id) {
-      mergeConfirmOpen.value = false
-      await router.push('/')
-    }
-  } catch (err) {
-    if (props.id === id) mergeError.value = errorMessage(err)
-  } finally {
-    merging.value = false
-  }
+  mergeConfirmOpen.value = false
+  const merged = await mergeTicket(id, ticket.value?.title ?? id)
+  // Only leave the page if the user is still on this ticket
+  if (merged && router.currentRoute.value.params.id === id) await router.push('/')
 }
 
 async function archiveTicket() {
