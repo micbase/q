@@ -12,6 +12,14 @@
         {{ status.queue_depth }} queued
       </span>
 
+      <button
+        @click="toggleChime"
+        class="text-base px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 transition-colors font-medium"
+        :title="chimeMuted ? 'Chime is off' : 'Chime when a ticket is done or needs input'"
+        aria-label="Chime"
+        :aria-pressed="!chimeMuted"
+      >{{ chimeMuted ? '🔕' : '🔔' }}</button>
+
       <RouterLink
         to="/auth"
         class="text-base px-3 py-1.5 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 transition-colors font-medium"
@@ -143,6 +151,7 @@
           <div class="px-4 py-1.5 text-sm text-gray-700">{{ status?.queue_depth ?? 0 }} queued</div>
           <div class="px-4 py-1.5 text-sm text-gray-700">{{ status?.paused_count ?? 0 }} paused</div>
           <div class="border-t border-gray-100 my-1"></div>
+          <button @click="toggleChime" class="block w-full text-left px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Chime: {{ chimeMuted ? 'off' : 'on' }}</button>
           <RouterLink to="/auth" @click="mobileMoreOpen = false" class="block px-4 py-1.5 text-sm text-gray-700 hover:bg-gray-50">Claude Auth</RouterLink>
         </div>
       </div>
@@ -185,6 +194,7 @@ import { api } from './api'
 import type { Status } from '../../shared/types'
 import { bus } from './bus'
 import { mergeFailures } from './merges'
+import { chimeMuted, chimeOnStatus, installChimeUnlock, toggleChime } from './chime'
 import ProjectTree from './components/ProjectTree.vue'
 
 const status = ref<Status | null>(null)
@@ -194,6 +204,8 @@ const mobileMoreOpen = ref(false)
 let unsubBus: (() => void) | undefined
 let unsubDrawer: (() => void) | undefined
 let unsubTicketStatus: (() => void) | undefined
+let unsubChime: (() => void) | undefined
+let uninstallChimeUnlock: (() => void) | undefined
 
 // --- Favicon management ---
 const FAVICON_DEFAULT = '/favicon.svg'
@@ -232,6 +244,8 @@ onMounted(() => {
   unsubBus = bus.onRefresh(loadStatus)
   unsubDrawer = bus.onOpenDrawer(() => { mobileDrawerOpen.value = true })
   unsubTicketStatus = bus.onTicketStatus(onTicketStatusChange)
+  unsubChime = bus.onTicketStatus(chimeOnStatus)
+  uninstallChimeUnlock = installChimeUnlock()
   window.addEventListener('focus', onWindowFocus)
 })
 
@@ -239,6 +253,8 @@ onUnmounted(() => {
   unsubBus?.()
   unsubDrawer?.()
   unsubTicketStatus?.()
+  unsubChime?.()
+  uninstallChimeUnlock?.()
   window.removeEventListener('focus', onWindowFocus)
 })
 </script>
