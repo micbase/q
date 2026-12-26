@@ -61,6 +61,7 @@ ui/src/
   App.vue                # Shell + dry-run banner
   api.ts                 # Typed fetch client
   merges.ts              # Background PR merges: in-progress + failed state
+  chime.ts               # Sound when a ticket is done or needs input + mute setting
   views/
     NewTicket.vue         # `/` and `/new`: empty conversation with the new-ticket composer at the bottom
     TicketDetail.vue      # SSE chat view + reply composer
