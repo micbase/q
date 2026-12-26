@@ -188,7 +188,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { api } from './api'
 import type { Status } from '../../shared/types'
@@ -201,6 +201,7 @@ const status = ref<Status | null>(null)
 const route = useRoute()
 const mobileDrawerOpen = ref(false)
 const mobileMoreOpen = ref(false)
+const isTicketsActive = computed(() => mobileDrawerOpen.value || route.path.startsWith('/tickets/'))
 let unsubBus: (() => void) | undefined
 let unsubDrawer: (() => void) | undefined
 let unsubTicketStatus: (() => void) | undefined
